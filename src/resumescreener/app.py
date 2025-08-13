@@ -37,7 +37,7 @@ def decide_label(best_total: float, best_lex: float, best_sem: float) -> str:
     # fused thresholds
     PLAGIARIZED = 0.85
     REVIEW      = 0.30
-    print(f"Decision: total={best_total:.2f}, lex={best_lex:.2f}, sem={best_sem:.2f}")
+    
     if best_total >= PLAGIARIZED:
         return "plagiarized_likely"
     if best_total >= REVIEW:

@@ -190,8 +190,8 @@ def decide_label(best_total: float, best_lex: float, best_sem: float) -> str:
         return "plagiarized_likely"
 
     # 2) fused thresholds
-    PLAGIARIZED_FUSED = 0.85
-    REVIEW_FUSED      = 0.50
+    PLAGIARIZED = 0.85
+    REVIEW      = 0.30
 
     # 3) component overrides (catch single-strong-signal cases)
     if (best_sem >= 0.90 and best_lex >= 0.25) or (best_sem >= 0.80 and best_lex >= 0.60):
@@ -200,9 +200,9 @@ def decide_label(best_total: float, best_lex: float, best_sem: float) -> str:
         return "needs_review"
 
     # 4) fallback to fused
-    if best_total >= PLAGIARIZED_FUSED:
+    if best_total >= PLAGIARIZED:
         return "plagiarized_likely"
-    if best_total >= REVIEW_FUSED:
+    if best_total >= REVIEW:
         return "needs_review"
 
     return "unique"
