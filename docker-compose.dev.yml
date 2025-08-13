@@ -1,0 +1,32 @@
+version: "3.8"
+
+services:
+  resume-screener:
+    build:
+      context: .
+      args:
+        MODEL_NAME: sentence-transformers/all-MiniLM-L6-v2
+    container_name: resume-screener-dev
+    environment:
+      PYTHONUNBUFFERED: "1"
+      PYTHONPATH: /app/src
+      HF_HOME: /app/.cache/huggingface
+    command: >
+      uvicorn resumescreener.app:app
+      --host 0.0.0.0
+      --port 8000
+      --reload
+    volumes:
+      - ./data:/app/data
+      - ./src:/app/src              # live code reload
+      - ./ui:/app/ui
+      - ./model-cache:/app/.cache/huggingface
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped

@@ -1,0 +1,35 @@
+version: "3.8"
+
+services:
+  resume-screener:
+    build:
+      context: .
+      args:
+        # Change if you use a different embedder in SETTINGS.embedder_model
+        MODEL_NAME: sentence-transformers/all-MiniLM-L6-v2
+    container_name: resume-screener
+    environment:
+      PYTHONUNBUFFERED: "1"
+      PYTHONPATH: /app/src
+      HF_HOME: /app/.cache/huggingface
+      # If you aren't using layout features, you can set your config via env or keep defaults in code.
+      # RESUME_SCREENER_W_SEM: "0.60"
+      # RESUME_SCREENER_W_LEX: "0.40"
+      # RESUME_SCREENER_W_LAY: "0.0"
+    volumes:
+      - ./data:/app/data          # persist index & reports
+      - ./ui:/app/ui              # serve the UI bundle
+      # (no source mount in prod; image contains /app/src)
+      # if you WANT to mount source in prod, uncomment:
+      # - ./src:/app/src
+      # optionally persist model cache between runs to avoid redownloads:
+      - ./model-cache:/app/.cache/huggingface
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped

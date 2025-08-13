@@ -1,0 +1,11 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "resume-screener"
+version = "0.1.0"
+description = "Resume similarity & plagiarism screener"
+authors = [{name="Utkarsh Singh", email="utkarsh.singh0609@gmail.com"}]
+readme = "README.md"
+requires-python = ">=3.10"

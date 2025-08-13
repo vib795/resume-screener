@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Resume Screener</title>
+  <link rel="stylesheet" href="/ui/app.css" />
+</head>
+<body>
+  <header>
+    <h1>Resume Screener</h1>
+    <nav>
+      <button id="tab-screen" class="tab active">Screen Resume</button>
+      <button id="tab-index" class="tab">Add to Corpus</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Screen -->
+    <section id="screen-section">
+      <div class="card">
+        <div class="row">
+          <label class="toggle">
+            <input id="withReport" type="checkbox" />
+            <span>Generate evidence report</span>
+          </label>
+        </div>
+        <div id="dropzone" class="dropzone">
+          <input id="fileInput" type="file" accept=".pdf,.doc,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
+          <div class="dz-content">
+            <p><strong>Drop a resume PDF/DOCX here</strong> or <button id="chooseFile" class="link">choose a file</button></p>
+            <p class="muted">We’ll compare it with your indexed corpus and show similar resumes.</p>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="screenBtn" class="primary" disabled>Screen</button>
+          <div id="spinner" class="spinner hidden"></div>
+        </div>
+      </div>
+
+      <div id="result" class="card hidden">
+        <h2>Result</h2>
+        <div id="summary" class="summary"></div>
+        <div id="reportLinkWrap" class="hidden">
+          <a id="reportLink" class="report-link" target="_blank" rel="noopener">Open Evidence Report</a>
+        </div>
+        <h3>Top Matches</h3>
+        <table id="matchesTable">
+          <thead><tr><th>#</th><th>Filename</th><th>Overall %</th><th>Lex %</th><th>Sem %</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Index -->
+    <section id="index-section" class="hidden">
+      <div class="card">
+        <div id="dropzone2" class="dropzone">
+          <input id="fileInput2" type="file" accept=".pdf,.doc,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
+          <div class="dz-content">
+            <p><strong>Drop a resume PDF/DOCX here to add to corpus</strong> or <button id="chooseFile2" class="link">choose a file</button></p>
+            <p class="muted">Adds the file to your index for future comparisons.</p>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="indexBtn" class="primary" disabled>Add to Corpus</button>
+          <div id="spinner2" class="spinner hidden"></div>
+        </div>
+      </div>
+      <div id="indexMsg" class="card hidden"></div>
+    </section>
+  </main>
+
+  <footer>
+    <span class="muted">API base: <code id="apiBase"></code></span>
+  </footer>
+
+  <script src="/ui/app.js"></script>
+</body>
+</html>

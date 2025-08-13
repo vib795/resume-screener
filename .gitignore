@@ -1,0 +1,76 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pdb
+*.egg-info/
+.eggs/
+*.manifest
+*.spec
+
+# Virtual environments
+.venv/
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Logs & temp files
+*.log
+*.tmp
+*.temp
+*.pid
+*.seed
+*.bak
+*.orig
+
+# Test / coverage outputs
+.coverage
+.pytest_cache/
+htmlcov/
+.tox/
+.mypy_cache/
+pytestdebug.log
+
+# Docker
+docker-compose.override.yml
+.dockerignore
+
+# Model cache (HuggingFace, sentence-transformers)
+model-cache/
+.cache/
+*.bin
+
+# App data (keep index & reports local, not in repo)
+data/index/*
+data/reports/*
+
+# Build artifacts
+dist/
+build/
+*.egg
+*.egg-info
+
+# Node / frontend (if you build UI separately)
+node_modules/
+ui/node_modules/
+ui/dist/
+
+# Env files
+.env
+.env.local
+.env.production
+.env.development
+data/corpus/*
+data/reports/*
+data/index/docs.jsonl
