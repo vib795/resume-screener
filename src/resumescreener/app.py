@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse
 import numpy as np
 from .evidence import similar_bullets, exact_overlap_phrases, build_html_report
 import uuid, time, pathlib, os
+from .config import SETTINGS
 
 
 app = FastAPI(title="Resume Screener API", version="0.1.0")
@@ -26,21 +27,24 @@ app.mount("/reports", StaticFiles(directory="data/reports"), name="reports")
 app.mount("/ui", StaticFiles(directory="ui"), name="ui")
 
 def decide_label(best_total: float, best_lex: float, best_sem: float) -> str:
-    """
-    Inputs are raw 0..1 floats (not percents).
-    Tune these to your org’s comfort level.
-    """
-    # hard gates first (near-dup)
-    if best_sem >= 0.98 or best_lex >= 0.95:
+    T = SETTINGS.thresholds
+
+    # 1) near-duplicate gates (single-signal very high)
+    if best_sem >= T.near_dup_sem or best_lex >= T.near_dup_lex:
         return "plagiarized_likely"
 
-    # fused thresholds
-    PLAGIARIZED = 0.85
-    REVIEW      = 0.30
-    
-    if best_total >= PLAGIARIZED:
+    # 2) component-based overrides (semantically very close + some lex)
+    if (best_sem >= 0.92 and best_lex >= 0.25) or (best_sem >= 0.84 and best_lex >= 0.60):
         return "plagiarized_likely"
-    if best_total >= REVIEW:
+
+    # 3) semantic-only or lexical-only moderate cases should be reviewed
+    if best_sem >= 0.72 or best_lex >= 0.35:
+        return "needs_review"
+
+    # 4) fused thresholds
+    if best_total >= T.plagiarized_fused:
+        return "plagiarized_likely"
+    if best_total >= T.review_fused:
         return "needs_review"
     return "unique"
 
@@ -148,123 +152,82 @@ def stats():
 
 @app.post("/screen_with_report")
 async def screen_with_report(file: UploadFile = File(...)):
-    # Accept by extension (works even if curl sends octet-stream)
-    ext = os.path.splitext(file.filename or "")[1].lower()
-    if ext not in [".pdf", ".docx"]:
+    import os, time, uuid, pathlib
+    # Validate & infer content-type from extension (works with curl)
+    if not file or not file.filename:
+        raise HTTPException(status_code=400, detail="No file uploaded.")
+    ext = os.path.splitext(file.filename)[1].lower()
+    if ext not in (".pdf", ".docx"):
         raise HTTPException(status_code=400, detail="Please upload a PDF or DOCX.")
-    ct = "application/pdf" if ext == ".pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ct = "application/pdf" if ext == ".pdf" else \
+         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
+    # Parse
     raw = await file.read()
     text, layout = parse_file(raw, ct)
 
-    raw_text = text  # BEFORE masking
-    text = mask_pii_if_enabled(text)
-    qdoc = normalize_and_split(text)
+    # For the REPORT we keep masked text (placeholders are fine in highlight)
+    masked_for_report = mask_pii_if_enabled(text)
+    qdoc = normalize_and_split(masked_for_report)
     qdoc["filename"] = file.filename
 
-    # --- Exact-duplicate gate (masked + raw) ---
-    h_masked = normalized_hash(qdoc["text"])
-    h_raw    = normalized_hash(" ".join(raw_text.lower().split()))
-    exact_ids = store.text_hash_to_ids.get(h_masked, []) or store.text_hash_to_ids.get(h_raw, [])
-    if exact_ids:
-        top_matches = [{
-            "doc_id": did,
-            "filename": store.get(did).get("filename", ""),
-            "overall": 100.0, "lexical": 100.0, "semantic": 100.0
-        } for did in exact_ids[:5]]
-        return JSONResponse({
-            "overall_similarity": 100.0,
-            "decision": "plagiarized_likely",
-            "top_match_id": exact_ids[0],
-            "top_match_filename": store.get(exact_ids[0]).get("filename", ""),
+    # === Use the SAME scoring pipeline as /screen ===
+    scored = score_resume(qdoc, layout, store, embedder)
+
+    # If no candidates, just return the scoring result with empty report fields
+    if not scored.get("top_matches"):
+        scored.update({
             "report_path": None,
-            "top_matches": top_matches
+            "top_match_id": None,
+            "top_match_filename": "",
         })
-    # -------------------------------------------
+        return JSONResponse(scored)
 
-    # Otherwise: score all candidates and pick best
-    from .scorer import jaccard_over_text, cosine
+    # Best match chosen by the scorer (ensures identical numbers)
+    best = scored["top_matches"][0]
+    best_cid = best["doc_id"]
+    best_doc = store.get(best_cid)
 
-    v_q = np.array(embedder.encode([qdoc["text"]])[0])
-    cids = store.candidates(qdoc, layout, k=20)
-    if not cids:
-        return JSONResponse({
-            "overall_similarity": 0.0,
-            "decision": "unique",
-            "message": "No candidates found in index.",
-            "report_path": None,
-            "top_matches": []
-        })
-
-    scored = []
-    for cid in cids:
-        odoc = store.get(cid)
-        s_lex = jaccard_over_text(qdoc["text"], odoc["text"])
-        v_o = np.array(embedder.encode([odoc["text"]])[0])
-        s_sem = cosine(v_q, v_o)
-        s_tot = 0.55 * s_sem + 0.30 * s_lex + 0.15 * 0.0   # adjust weights if you like
-        scored.append((cid, odoc, s_tot, s_lex, s_sem))
-
-    scored.sort(key=lambda x: x[2], reverse=True)
-    best_cid, best_doc, best_total, best_lex, best_sem = scored[0]
-
-    # near-duplicate fallback: force 100% & plagiarized_likely
-    if best_sem >= 0.98 or best_lex >= 0.95:
-        top_matches = [{
-            "doc_id": best_cid,
-            "filename": best_doc.get("filename", ""),
-            "overall": 100.0,
-            "lexical": round(best_lex*100, 2),
-            "semantic": round(best_sem*100, 2),
-        }]
-        return JSONResponse({
-            "overall_similarity": 100.0,
-            "decision": "plagiarized_likely",
-            "top_match_id": best_cid,
-            "top_match_filename": best_doc.get("filename", ""),
-            "report_path": None,
-            "top_matches": top_matches
-        })
-
-    # Build top_matches (with filenames)
-    top_matches = [{
-        "doc_id": cid,
-        "filename": odoc.get("filename", ""),
-        "overall": round(s_tot * 100, 2),
-        "lexical": round(s_lex * 100, 2),
-        "semantic": round(s_sem * 100, 2),
-    } for (cid, odoc, s_tot, s_lex, s_sem) in scored[:5]]
-
-    # Evidence (best match only)
+    # Evidence (masking already applied in qdoc/best_doc text inside store)
     def pick_bullets(d):
         return d["bullets"].get("experience") or d["bullets"].get("projects") or d["bullets"].get("body") or []
 
-    pairs = similar_bullets(pick_bullets(qdoc), pick_bullets(best_doc), embedder, threshold=0.85)
-    overlaps = exact_overlap_phrases(qdoc["text"], best_doc["text"], k=6, min_phr_len=25, max_phrases=50)
-
-    html_report = build_html_report(
-        qdoc, best_doc,
-        scores={"overall": best_total * 100, "lexical": best_lex * 100, "semantic": best_sem * 100},
-        bullet_matches=pairs,
-        overlap_phrases=overlaps
+    pairs = similar_bullets(
+        pick_bullets(qdoc),
+        pick_bullets(best_doc),
+        embedder,
+        threshold=0.85,
     )
-    reports_dir = pathlib.Path("data/reports")
-    reports_dir.mkdir(parents=True, exist_ok=True)
+    overlaps = exact_overlap_phrases(
+        qdoc["text"], best_doc["text"],
+        k=6, min_phr_len=25, max_phrases=50
+    )
+
+    # Build and save HTML report
+    html_report = build_html_report(
+        qdoc,
+        best_doc,
+        scores={
+            "overall": scored["overall_similarity"],          # already in %
+            "lexical": best["lexical"],                       # %
+            "semantic": best["semantic"],                     # %
+        },
+        bullet_matches=pairs,
+        overlap_phrases=overlaps,
+    )
+    reports_dir = pathlib.Path("data/reports"); reports_dir.mkdir(parents=True, exist_ok=True)
     rid = f"{int(time.time())}-{uuid.uuid4().hex[:8]}.html"
     path = reports_dir / rid
     path.write_text(html_report, encoding="utf-8")
 
-    # Compute a realistic decision
-    decision = decide_label(best_total, best_lex, best_sem)
-
-    return JSONResponse({
-        "overall_similarity": round(best_total * 100, 2),
-        "decision": decision,
+    # Return the same scoring payload, plus report metadata
+    scored.update({
+        "report_path": str(path),
         "top_match_id": best_cid,
         "top_match_filename": best_doc.get("filename", ""),
-        "report_path": str(path),
-        "top_matches": top_matches
     })
+    return JSONResponse(scored)
+
 
 @app.post("/reload_index")
 def reload_index():

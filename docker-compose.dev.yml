@@ -5,28 +5,60 @@ services:
     build:
       context: .
       args:
-        MODEL_NAME: sentence-transformers/all-MiniLM-L6-v2
+        # Preload a model at build time so first run is fast.
+        # You can change this to any SentenceTransformers model.
+        MODEL_NAME: sentence-transformers/all-mpnet-base-v2
     container_name: resume-screener-dev
-    environment:
-      PYTHONUNBUFFERED: "1"
-      PYTHONPATH: /app/src
-      HF_HOME: /app/.cache/huggingface
     command: >
       uvicorn resumescreener.app:app
       --host 0.0.0.0
       --port 8000
       --reload
+    environment:
+      PYTHONUNBUFFERED: "1"
+      PYTHONPATH: /app/src
+      HF_HOME: /app/.cache/huggingface
+
+      # ---- Switch models WITHOUT code changes ----
+      # Popular options:
+      # - sentence-transformers/all-MiniLM-L6-v2  (384-d)
+      # - sentence-transformers/all-mpnet-base-v2 (768-d)
+      # - sentence-transformers/paraphrase-multilingual-mpnet-base-v2 (768-d)
+      RESUME_SCREENER_EMBEDDER_MODEL: "sentence-transformers/all-mpnet-base-v2"
+
+      # ---- Optional tuning (safe defaults) ----
+      RESUME_SCREENER_PII_MASKING: "1"
+      RESUME_SCREENER_W_SEM: "0.60"
+      RESUME_SCREENER_W_LEX: "0.40"
+      RESUME_SCREENER_W_LAY: "0.0"
+      RESUME_SCREENER_PLAGIARIZED: "0.85"
+      RESUME_SCREENER_REVIEW: "0.48"
+      RESUME_SCREENER_NEAR_SEM: "0.985"
+      RESUME_SCREENER_NEAR_LEX: "0.95"
+
+      # ---- (Usually leave unset) Hard-override vector dim
+      # Only set if you really need to force a dimension.
+      # Otherwise the app auto-detects from the current model.
+      # RESUME_SCREENER_FAISS_DIM: "768"
+
+    # If you prefer to load env vars from a file, uncomment:
+    # env_file:
+    #   - ./.env
+
     volumes:
-      - ./data:/app/data
-      - ./src:/app/src              # live code reload
+      - ./data:/app/data                      # persist index & reports
+      - ./src:/app/src                        # live code reload
       - ./ui:/app/ui
-      - ./model-cache:/app/.cache/huggingface
+      - ./model-cache:/app/.cache/huggingface # reuse model downloads across runs
+
     ports:
       - "8000:8000"
+
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 10s
+
     restart: unless-stopped

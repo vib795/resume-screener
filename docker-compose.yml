@@ -5,31 +5,51 @@ services:
     build:
       context: .
       args:
-        # Change if you use a different embedder in SETTINGS.embedder_model
-        MODEL_NAME: sentence-transformers/all-MiniLM-L6-v2
+        # Preload this model at build time (optional but faster first run)
+        MODEL_NAME: sentence-transformers/all-mpnet-base-v2
     container_name: resume-screener
     environment:
       PYTHONUNBUFFERED: "1"
       PYTHONPATH: /app/src
       HF_HOME: /app/.cache/huggingface
-      # If you aren't using layout features, you can set your config via env or keep defaults in code.
-      # RESUME_SCREENER_W_SEM: "0.60"
-      # RESUME_SCREENER_W_LEX: "0.40"
-      # RESUME_SCREENER_W_LAY: "0.0"
+
+      # ---- MODEL & TUNING (override via .env or CI/CD secrets) ----
+      # Switch models WITHOUT code changes:
+      # e.g. sentence-transformers/all-MiniLM-L6-v2  (384-d)
+      #      sentence-transformers/all-mpnet-base-v2 (768-d)
+      #      sentence-transformers/paraphrase-multilingual-mpnet-base-v2 (768-d)
+      RESUME_SCREENER_EMBEDDER_MODEL: "sentence-transformers/all-mpnet-base-v2"
+
+      # Optional flags (good defaults shown)
+      RESUME_SCREENER_PII_MASKING: "1"
+      RESUME_SCREENER_W_SEM: "0.60"
+      RESUME_SCREENER_W_LEX: "0.40"
+      RESUME_SCREENER_W_LAY: "0.0"
+      RESUME_SCREENER_PLAGIARIZED: "0.85"
+      RESUME_SCREENER_REVIEW: "0.48"
+      RESUME_SCREENER_NEAR_SEM: "0.985"
+      RESUME_SCREENER_NEAR_LEX: "0.95"
+
+      # Optional hard override if you really want to force vector dim (usually leave unset)
+      # RESUME_SCREENER_FAISS_DIM: "768"
+
+    # Or load the above from a .env file:
+    # env_file:
+    #   - ./.env
+
     volumes:
-      - ./data:/app/data          # persist index & reports
-      - ./ui:/app/ui              # serve the UI bundle
-      # (no source mount in prod; image contains /app/src)
-      # if you WANT to mount source in prod, uncomment:
-      # - ./src:/app/src
-      # optionally persist model cache between runs to avoid redownloads:
-      - ./model-cache:/app/.cache/huggingface
+      - ./data:/app/data                        # persist index & reports
+      - ./ui:/app/ui                            # serve the static UI
+      - ./model-cache:/app/.cache/huggingface   # reuse model downloads across runs
+
     ports:
       - "8000:8000"
+
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
       interval: 20s
       timeout: 5s
       retries: 5
       start_period: 30s
+
     restart: unless-stopped
