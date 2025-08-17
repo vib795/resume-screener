@@ -4,52 +4,50 @@ services:
   resume-screener:
     build:
       context: .
-      args:
-        # Preload this model at build time (optional but faster first run)
-        MODEL_NAME: sentence-transformers/all-mpnet-base-v2
+      dockerfile: Dockerfile
     container_name: resume-screener
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+
+    # Default environment (can be overridden by .env or CLI)
     environment:
       PYTHONUNBUFFERED: "1"
       PYTHONPATH: /app/src
       HF_HOME: /app/.cache/huggingface
 
-      # ---- MODEL & TUNING (override via .env or CI/CD secrets) ----
-      # Switch models WITHOUT code changes:
-      # e.g. sentence-transformers/all-MiniLM-L6-v2  (384-d)
-      #      sentence-transformers/all-mpnet-base-v2 (768-d)
-      #      sentence-transformers/paraphrase-multilingual-mpnet-base-v2 (768-d)
+      # --- Screener config ---
       RESUME_SCREENER_EMBEDDER_MODEL: "sentence-transformers/all-mpnet-base-v2"
-
-      # Optional flags (good defaults shown)
       RESUME_SCREENER_PII_MASKING: "1"
+
+      # Weights (layout unused by default)
       RESUME_SCREENER_W_SEM: "0.60"
       RESUME_SCREENER_W_LEX: "0.40"
       RESUME_SCREENER_W_LAY: "0.0"
+
+      # Thresholds
       RESUME_SCREENER_PLAGIARIZED: "0.85"
       RESUME_SCREENER_REVIEW: "0.48"
       RESUME_SCREENER_NEAR_SEM: "0.985"
       RESUME_SCREENER_NEAR_LEX: "0.95"
 
-      # Optional hard override if you really want to force vector dim (usually leave unset)
-      # RESUME_SCREENER_FAISS_DIM: "768"
-
-    # Or load the above from a .env file:
-    # env_file:
-    #   - ./.env
+    # Optional: load additional envs from a .env file at repo root
+    env_file:
+      - ./.env
 
     volumes:
-      - ./data:/app/data                        # persist index & reports
-      - ./ui:/app/ui                            # serve the static UI
-      - ./model-cache:/app/.cache/huggingface   # reuse model downloads across runs
+      - ./data:/app/data                 # indexes + reports persist
+      - ./ui:/app/ui                     # static UI
+      - ./model-cache:/app/.cache/huggingface  # model cache (no re-downloads)
 
-    ports:
-      - "8000:8000"
+    command: >
+      uvicorn resumescreener.app:app
+      --host 0.0.0.0
+      --port 8000
 
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
-      interval: 20s
+      interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 30s
-
-    restart: unless-stopped
+      retries: 12
+      start_period: 15s

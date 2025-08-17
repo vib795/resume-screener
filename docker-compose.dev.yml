@@ -1,64 +1,51 @@
 version: "3.8"
 
 services:
-  resume-screener:
+  resume-screener-dev:
     build:
       context: .
-      args:
-        # Preload a model at build time so first run is fast.
-        # You can change this to any SentenceTransformers model.
-        MODEL_NAME: sentence-transformers/all-mpnet-base-v2
+      dockerfile: Dockerfile
     container_name: resume-screener-dev
-    command: >
-      uvicorn resumescreener.app:app
-      --host 0.0.0.0
-      --port 8000
-      --reload
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+
     environment:
       PYTHONUNBUFFERED: "1"
       PYTHONPATH: /app/src
       HF_HOME: /app/.cache/huggingface
 
-      # ---- Switch models WITHOUT code changes ----
-      # Popular options:
-      # - sentence-transformers/all-MiniLM-L6-v2  (384-d)
-      # - sentence-transformers/all-mpnet-base-v2 (768-d)
-      # - sentence-transformers/paraphrase-multilingual-mpnet-base-v2 (768-d)
+      # --- Screener config (same defaults as prod) ---
       RESUME_SCREENER_EMBEDDER_MODEL: "sentence-transformers/all-mpnet-base-v2"
-
-      # ---- Optional tuning (safe defaults) ----
       RESUME_SCREENER_PII_MASKING: "1"
+
       RESUME_SCREENER_W_SEM: "0.60"
       RESUME_SCREENER_W_LEX: "0.40"
       RESUME_SCREENER_W_LAY: "0.0"
+
       RESUME_SCREENER_PLAGIARIZED: "0.85"
       RESUME_SCREENER_REVIEW: "0.48"
       RESUME_SCREENER_NEAR_SEM: "0.985"
       RESUME_SCREENER_NEAR_LEX: "0.95"
 
-      # ---- (Usually leave unset) Hard-override vector dim
-      # Only set if you really need to force a dimension.
-      # Otherwise the app auto-detects from the current model.
-      # RESUME_SCREENER_FAISS_DIM: "768"
-
-    # If you prefer to load env vars from a file, uncomment:
-    # env_file:
-    #   - ./.env
+    env_file:
+      - ./.env
 
     volumes:
-      - ./data:/app/data                      # persist index & reports
-      - ./src:/app/src                        # live code reload
+      - ./data:/app/data
+      - ./src:/app/src              # live code reload
       - ./ui:/app/ui
-      - ./model-cache:/app/.cache/huggingface # reuse model downloads across runs
+      - ./model-cache:/app/.cache/huggingface
 
-    ports:
-      - "8000:8000"
+    command: >
+      uvicorn resumescreener.app:app
+      --host 0.0.0.0
+      --port 8000
+      --reload
 
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
       interval: 10s
       timeout: 5s
-      retries: 10
-      start_period: 10s
-
-    restart: unless-stopped
+      retries: 12
+      start_period: 15s

@@ -5,10 +5,10 @@ A **FastAPI** app to detect plagiarism in resumes using:
 * **Exact duplicate hashing** (100% hits for true duplicates)
 * **Lexical overlap** (MinHash + LSH, Jaccard)
 * **Semantic similarity** (sentence embeddings)
-* **HTML evidence reports** (overlap & similar bullets)
+* **HTML evidence reports** (exact/soft overlaps + similar bullets)
 * A clean **drag-and-drop UI** for non-technical users
 
-Runs locally or in Docker.
+Runs locally (Python **3.12**) or in Docker.
 
 ---
 
@@ -17,11 +17,11 @@ Runs locally or in Docker.
 * **PDF / DOCX** support
 * **PII masking** (optional & consistent across CLI/API)
 * **Exact dupes** → instant 100% match
-* **Near dupes** → semantic/lexical rules (e.g. sem≥0.98 or lex≥0.95)
+* **Near dupes** → single-signal hard gates (e.g., `sem ≥ 0.985` or `lex ≥ 0.95`)
 * **Top matches with filenames** in responses
-* **Evidence report** (HTML) per best match
-* **Tunable thresholds** → realistic `unique / needs_review / plagiarized_likely`
-* **Drag & drop UI** – Screen or add to corpus in your browser
+* **Evidence report** (HTML) per best match (with inline highlighting)
+* **Tunable weights & thresholds** → realistic `unique / needs_review / plagiarized_likely`
+* **Drag & drop UI** – screen or add to corpus in your browser
 * **Hot reload** in dev; **non-root** container in prod
 
 ---
@@ -56,124 +56,178 @@ Runs locally or in Docker.
 
 ---
 
-## ⚙️ Requirements
+# 🚀 How to Run (all platforms)
 
-* Python **3.10–3.12** (local run)
-* Docker & Docker Compose
-* Internet (first model download only; cached afterward)
+Below are **copy-paste** blocks for **Local (Python 3.12)** and **Docker** (dev/prod). Choose one path.
+
+> **Tip:** First drop a few PDFs/DOCX files into `./data/corpus/`.
 
 ---
 
-## 🧪 Local Run
+## Option A — Local (Python **3.12**)
+
+> Python **3.13** is not recommended (some deps don’t ship wheels yet). Use 3.12.
+
+### macOS / Linux (bash/zsh)
 
 ```bash
-python3 -m venv .venv
+# 0) From the repo root, create and activate venv
+python3.12 -m venv .venv
 source .venv/bin/activate
+pip install --upgrade pip
 pip install -r requirements.txt
-```
 
-Index corpus:
+# 1) (Optional) start fresh if switching models or indexes
+rm -rf ./data/index
 
-```bash
+# 2) Configure model & tuning (no code changes needed)
+export RESUME_SCREENER_EMBEDDER_MODEL="sentence-transformers/all-mpnet-base-v2"
+export RESUME_SCREENER_PII_MASKING=1
+export RESUME_SCREENER_W_SEM=0.60
+export RESUME_SCREENER_W_LEX=0.40
+export RESUME_SCREENER_W_LAY=0.0
+export RESUME_SCREENER_PLAGIARIZED=0.85
+export RESUME_SCREENER_REVIEW=0.48
+export RESUME_SCREENER_NEAR_SEM=0.985
+export RESUME_SCREENER_NEAR_LEX=0.95
+
+# 3) Build the index
 export PYTHONPATH=src
 python -m resumescreener.cli index ./data/corpus
+
+# 4) Run the API (serves UI at /)
+uvicorn resumescreener.app:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Run API:
+Open:
 
-```bash
+* UI: [http://localhost:8000/](http://localhost:8000/)
+* Docs: [http://localhost:8000/docs](http://localhost:8000/docs)
+
+### Windows (PowerShell)
+
+```powershell
+# 0) Venv
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+
+# 1) Optional clean
+rmdir /S /Q .\data\index
+
+# 2) Environment (adjust as desired)
+$env:RESUME_SCREENER_EMBEDDER_MODEL="sentence-transformers/all-mpnet-base-v2"
+$env:RESUME_SCREENER_PII_MASKING="1"
+$env:RESUME_SCREENER_W_SEM="0.60"
+$env:RESUME_SCREENER_W_LEX="0.40"
+$env:RESUME_SCREENER_W_LAY="0.0"
+$env:RESUME_SCREENER_PLAGIARIZED="0.85"
+$env:RESUME_SCREENER_REVIEW="0.48"
+$env:RESUME_SCREENER_NEAR_SEM="0.985"
+$env:RESUME_SCREENER_NEAR_LEX="0.95"
+
+# 3) Index
+$env:PYTHONPATH="src"
+python -m resumescreener.cli index .\data\corpus
+
+# 4) Run API
 uvicorn resumescreener.app:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 ---
 
-## 🐳 Docker
+## Option B — Docker
 
-Prod:
+> Both compose files mount:
+>
+> * `./data` → `/app/data` (indexes, reports)
+> * `./ui` → `/app/ui` (static UI)
+> * `./model-cache` → `/app/.cache/huggingface` (model cache)
 
-```bash
-docker compose up --build
-```
-
-Dev (hot reload):
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
-```
-
-Index inside container:
+### Dev (hot reload, live code)
 
 ```bash
-docker exec -it resume-screener python -m resumescreener.cli index ./data/corpus
+# Set model/env via .env or env section in docker-compose.dev.yml
+docker compose -f docker-compose.dev.yml up --build
 ```
 
----
+Index inside the running container:
 
-## 🖥 UI
+```bash
+docker exec -it resume-screener-dev \
+  python -m resumescreener.cli index ./data/corpus
+```
 
-Two tabs:
+### Prod-ish
 
-* **Screen Resume** → drop file, optional HTML report
-* **Add to Corpus** → drop file to index
+```bash
+docker compose up --build -d
+```
 
----
+Index:
 
-## 🔌 API Endpoints
+```bash
+docker exec -it resume-screener \
+  python -m resumescreener.cli index ./data/corpus
+```
 
-* `/screen` → returns scores + decision
-* `/screen_with_report` → returns scores + saves HTML evidence
-* `/index` → adds single resume to index
-* `/reload_index` → reloads from disk
-* `/stats` → index stats
-* `/health` → health check
+Open:
 
----
-
-## 🧠 How Detection Works
-
-1. Exact dup hash check
-2. Candidate search (semantic + lexical)
-3. Score each candidate
-4. Apply thresholds to label:
-
-   * ≥ 0.85 → `plagiarized_likely`
-   * 0.30–0.85 → `needs_review`
-   * < 0.30 → `unique`
+* [http://localhost:8000/](http://localhost:8000/)
 
 ---
 
-## 🔁 Switching Embedding Models (No Code Change)
+## 🔁 Switching Embedding Models (no code changes)
+
+Just set the env var, then **reindex if the embedding dimension changes**.
 
 ### Local
 
 ```bash
-rm -rf ./data/index
+# switch model
 export RESUME_SCREENER_EMBEDDER_MODEL="sentence-transformers/all-mpnet-base-v2"
-export RESUME_SCREENER_PII_MASKING=1
+
+# wipe old vectors if dim changes
+rm -rf ./data/index
+
+# rebuild
 export PYTHONPATH=src
 python -m resumescreener.cli index ./data/corpus
+
+# run
 uvicorn resumescreener.app:app --reload
 ```
 
 ### Docker
 
-Edit `docker-compose.yml`:
+* Put this in `docker-compose.yml` or `docker-compose.dev.yml`:
 
 ```yaml
 environment:
   RESUME_SCREENER_EMBEDDER_MODEL: "sentence-transformers/all-mpnet-base-v2"
+  RESUME_SCREENER_PII_MASKING: "1"
 ```
 
-Rebuild:
+Then:
 
 ```bash
 docker compose up --build -d
+docker exec -it resume-screener python -m resumescreener.cli index ./data/corpus
 ```
 
 ### Optional `.env`
 
 ```
 RESUME_SCREENER_EMBEDDER_MODEL=sentence-transformers/all-mpnet-base-v2
+RESUME_SCREENER_PII_MASKING=1
+RESUME_SCREENER_W_SEM=0.60
+RESUME_SCREENER_W_LEX=0.40
+RESUME_SCREENER_W_LAY=0.0
+RESUME_SCREENER_PLAGIARIZED=0.85
+RESUME_SCREENER_REVIEW=0.48
+RESUME_SCREENER_NEAR_SEM=0.985
+RESUME_SCREENER_NEAR_LEX=0.95
 ```
 
 And in compose:
@@ -187,31 +241,76 @@ env_file:
 
 ## 📏 Model Compatibility Table
 
-| Model                                         | Dim | Speed  | Accuracy | Multilingual | Reindex Needed?           |
-| --------------------------------------------- | --- | ------ | -------- | ------------ | ------------------------- |
-| all-MiniLM-L6-v2                              | 384 | Fast   | Good     | No           | Only if switching to ≠384 |
-| all-MiniLM-L12-v2                             | 384 | Medium | Better   | No           | No if target also 384     |
-| paraphrase-MiniLM-L6-v2                       | 384 | Fast   | Good     | No           | No if target also 384     |
-| paraphrase-multilingual-MiniLM-L12-v2         | 384 | Medium | Good     | Yes          | No if target also 384     |
-| all-mpnet-base-v2                             | 768 | Medium | High     | No           | Yes if current dim ≠ 768  |
-| paraphrase-mpnet-base-v2                      | 768 | Medium | High     | No           | Yes if current dim ≠ 768  |
-| distiluse-base-multilingual-cased-v2          | 512 | Medium | Good     | Yes          | Yes if current dim ≠ 512  |
-| xlm-r-100langs-bert-base-nli-stsb-mean-tokens | 768 | Slow   | Good     | Yes          | Yes if current dim ≠ 768  |
+| Model                                          | Dim | Speed  | Accuracy | Multilingual | Reindex Needed when Switching? |
+| ---------------------------------------------- | --- | ------ | -------- | ------------ | ------------------------------ |
+| sentence-transformers/all-MiniLM-L6-v2         | 384 | Fast   | Good     | No           | Only if current dim ≠ 384      |
+| sentence-transformers/all-MiniLM-L12-v2        | 384 | Medium | Better   | No           | Only if current dim ≠ 384      |
+| sentence-transformers/paraphrase-MiniLM-L6-v2  | 384 | Fast   | Good     | No           | Only if current dim ≠ 384      |
+| sentence-transformers/paraphrase-MiniLM-L12-v2 | 384 | Medium | Good     | No           | Only if current dim ≠ 384      |
+| sentence-transformers/all-mpnet-base-v2        | 768 | Medium | **High** | No           | **Yes** if current ≠ 768       |
+| sentence-transformers/paraphrase-mpnet-base-v2 | 768 | Medium | High     | No           | **Yes** if current ≠ 768       |
+| distiluse-base-multilingual-cased-v2           | 512 | Medium | Good     | **Yes**      | **Yes** if current ≠ 512       |
+| xlm-r-100langs-bert-base-nli-stsb-mean-tokens  | 768 | Slow   | Good     | **Yes**      | **Yes** if current ≠ 768       |
 
-**Rule:**
-Same dim → no reindex needed.
-Different dim → reindex required:
+**Rule of thumb:** same **Dim** → keep old vectors; different **Dim** → `rm -rf ./data/index` and re-index.
+
+---
+
+## 🔌 Endpoints (quick)
+
+* `POST /screen` → returns scores + decision
+* `POST /screen_with_report` → saves HTML evidence under `./data/reports`
+* `POST /index` → adds single resume to index
+* `POST /persist` → persist in-memory stores
+* `POST /reload_index` → reload from disk (useful after running CLI)
+* `GET /stats` → index stats (docs, vectors, hashes)
+* `GET /health` → health check
+
+**curl**
 
 ```bash
-rm -rf ./data/index
-python -m resumescreener.cli index ./data/corpus
+curl -F 'file=@"/path/Resume.pdf"'  http://localhost:8000/screen
+curl -F 'file=@"/path/Resume.pdf"'  http://localhost:8000/screen_with_report
+curl -F 'file=@"/path/Resume.docx"' http://localhost:8000/index
 ```
 
 ---
 
-## 🧪 Quick Check After Switching
+## 🧠 How detection works (super short)
 
-1. Set `RESUME_SCREENER_EMBEDDER_MODEL`
-2. Restart app
-3. `GET /stats` → non-zero counts
-4. If FAISS dim mismatch error → reindex as above
+* **Exact hash** → 100% plagiarized if match.
+* **Candidates** = semantic neighbors ∪ LSH neighbors.
+* **Score** each candidate:
+  `total = w_sem*semantic + w_lex*lexical + w_lay*layout`
+* **Near-dup hard gate**: `sem ≥ 0.985` or `lex ≥ 0.95` → treat as plagiarized.
+* **Decision**:
+
+  * ≥ 0.85 → **plagiarized\_likely**
+  * 0.30–0.85 → **needs\_review** (component overrides also apply)
+  * < 0.30 → **unique**
+
+For the deep dive, see `LOGIC.md`.
+
+---
+
+## 🧩 Troubleshooting
+
+* **Exact duplicate not 100%?**
+  Reindex after enabling PII masking; ensure CLI & API masking match. Call `/reload_index` or restart the API.
+
+* **Different score when “Generate evidence report” is toggled?**
+  We now unify the candidate path for both endpoints so scores should match. If you still see drift, reindex and ensure env is identical.
+
+* **FAISS / dim mismatch assertion?**
+  You switched to a model with a different dimension. `rm -rf ./data/index` and re-index.
+
+---
+
+## 🔒 License
+
+This project is **not open-licensed**. All rights reserved.
+
+Use, hosting, modification, distribution, or monetization **require written permission** from the copyright holder. Revenue sharing applies to commercial use. See `LICENSE` for full terms.
+
+**Contact:**
+Utkarsh Singh – [utkarshsingh795@icloud.com](mailto:utkarshsingh795@icloud.com)
