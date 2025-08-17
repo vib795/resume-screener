@@ -1,7 +1,7 @@
 
 # LOGIC.md
 
-```markdown
+
 # 🧠 Logic & Algorithms
 
 This document explains exactly **how** the screener works: what we index, how we score, and how decisions are made.
@@ -45,16 +45,47 @@ def normalized_hash(t: str) -> str:
 We persist a **hash map**: `hash -> [doc_ids...]`.
 
 ### 2) Lexical fingerprint (MinHash + LSH)
-
 * Build MinHash signatures over word 5-grams (or char 5-grams for more robustness).
 * Insert into an LSH index to retrieve likely neighbors.
-* Provides a fast **Jaccard** overlap estimate without comparing to every doc.
+* Provides a fast **Jaccard** overlap estimate without comparing to every doc.<br/><br/><br/>
+
+### <u><b>Lexical fingerprint:</b></u> 
+Lexical fingerprint (MinHash + LSH) is a technique that combines two powerful algorithms, MinHash and Locality Sensitive Hashing (LSH), to efficiently find and group together documents that are lexically similar.
+
+Lexical fingerprint refers to a way of representing a document based on its words and phrases. Instead of treating a document as a whole, it's broken down into smaller, overlapping units called shingles (e.g., sequences of words or characters). These shingles become the building blocks for identifying similarity.<br/>
+
+</b><u>MinHash:</b></u> MinHash is a technique that estimates the Jaccard similarity between two sets.
+1. <u>Shingling:</u> Documents are first converted into sets of shingles.
+2. <u>Hashing and Minimums:</u> Multiple hash functions are applied to these sets of shingles, and for each function, the minimum hash value is recorded.
+3. <u>Signatures:</u> This process generates a compact "signature" (a vector of these minimum hash values) for each document.
+4. <u>Similarity Estimation:</u> The number of matching values between two documents' MinHash signatures provides an approximation of their Jaccard similarity.
+
+<b><u>NOTE:</b></u> <b>Jaccard similarity</b>, also known as the <b>Jaccard index</b>, is a statistic used for gauging the similarity and diversity of sample sets. It measures the overlap between two sets by dividing the size of their intersection by the size of their union. Essentially, it provides a ratio indicating how much the sets have in common compared to the total number of unique elements in both sets. 
+
+Formula:
+The Jaccard similarity (J) between sets A and B is calculated as: 
+J(A, B) = |A ∩ B| / |A ∪ B|
+
+### <u><b>Locality Sensitive Hashing (LSH): </b></u>
+LSH is a technique for speeding up the search for similar items in large datasets. It's crucial because comparing every MinHash signature pairwise is still computationally expensive for large collections of documents.
+1. <u>Banding:</u> LSH typically employs a technique called "banding." It divides each MinHash signature into several smaller "bands".
+2. <u>Hashing Bands:</u> Each band is then hashed into a bucket.
+3. <u>Candidate Identification:</u> The key idea is that documents with similar signatures are more likely to have at least one band that hashes to the same bucket. These documents become "candidate pairs" for further, more precise similarity comparison. This differs from traditional hashing, which aims to minimize collisions. 
+
+
+In harmony, they work like this:
+1. Documents are transformed into sets of shingles (lexical fingerprints).
+2. MinHash creates compact signatures (hash representations) of these shingle sets that preserve similarity.
+3. LSH, using the banding technique, takes these MinHash signatures and efficiently groups potential similar documents into buckets, significantly reducing the number of pairwise comparisons needed to find near-duplicates or similar texts. 
 
 ### 3) Semantic vector (embeddings)
+A semantic vector is a numerical representation of a word, phrase, or document that captures its meaning and contextual relationships within a larger dataset or corpus (in our case, our corpus of resumes).
+
+Semantic vector embeddings are numerical representations of data (like words, sentences, or documents) that capture their meaning or semantic relationships in a multi-dimensional space. Cosine similarity is a method to measure the similarity between these embeddings by calculating the cosine of the angle between them. Essentially, it tells you how closely the vectors point in the same direction, with a higher cosine value indicating greater similarity
 
 * Encode **whole document** with a sentence-transformer (configurable).
 * Similar docs → high **cosine** similarity.
-* Stored as `sem.npy` + `sem_ids.json`; searched via ANN (or brute force for small corpora).
+* Stored as `sem.npy` + `sem_ids.json`; searched via <b>ANN</b> (Approximate Nearest Neighbor (ANN) search is a technique used to find data points that are similar to a given query point, but it doesn't necessarily find the absolute closest one. Instead, it finds a point (or points) within a certain "close enough" distance, prioritizing speed and efficiency, especially when dealing with large, high-dimensional datasets) or brute force for small corpora.
 
 ### 4) Layout vector (optional)
 
@@ -169,7 +200,7 @@ Fused score is a **weighted average**. If lexical/layout is \~0, it drags the to
 
 ---
 
-## H. (Optional) stronger detection: passage-level + cross-encoder re-ranker
+## H. (Future) stronger detection: passage-level + cross-encoder re-ranker
 
 * Chunk resumes (e.g., 140 tokens, stride 70).
 * Retrieve top-k per chunk (semantic + lexical).
@@ -179,4 +210,3 @@ Fused score is a **weighted average**. If lexical/layout is \~0, it drags the to
 * Render a heatmap in the report.
 
 This mirrors what many academic tools do in spirit and reduces false alarms from generic sections.
-```
