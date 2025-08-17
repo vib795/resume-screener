@@ -1,31 +1,26 @@
-
-# LOGIC.md
-
-
 # 🧠 Logic & Algorithms
 
-This document explains exactly **how** the screener works: what we index, how we score, and how decisions are made.
+This document explains **how** the screener works — what we index, how we score, and how decisions are made.  
+(Updated to include **passage-level chunking** and **cross-encoder** re-ranking.)
+
+> The earlier logic overview is retained and expanded here. :contentReference[oaicite:2]{index=2}
+
+---
 
 ## Overview
 
-1. **Index time (CLI):** parse every resume → normalize → build 3 signals (hash, lexical, semantic) → persist.
-2. **Query time (API):** parse upload → **exact-dup gate** → candidate search → per-candidate scoring → **decision** → (optional) evidence report.
+1. **Index time (CLI)**  
+   Parse each resume → PII mask → normalize → build 3 document-level signals (hash, lexical, semantic) → (optionally) build **chunk-level** semantic vectors → persist.
+2. **Query time (API)**  
+   Parse upload → **exact-dup gate** → candidate search (document & chunk levels) → per-candidate scoring → **cross-encoder re-rank** on the top set → **decision** → (optional) evidence report.
 
 ---
 
 ## A. Parsing & Normalization
 
-- **Parsing:** PDFs via pdfminer; DOCX via python-docx. We extract `text` and a simple `layout` dict (page/line/bullet hints).
-- **PII masking:** `mask_pii_if_enabled(text)` (phones, emails, etc.) to reduce false positives and make **hashing consistent**.
-- **Normalization:** lowercase, whitespace collapse, Unicode cleanup, sectionization/bullet extraction.
-
-```python
-# parsing/normalize.py
-def normalize_and_split(text: str) -> dict:
-    # lower, collapse whitespace, normalize dash/bullet variants, etc.
-    # extract sections and bullets (experience, education, projects...)
-    return {"text": normalized_text, "sections": sections, "bullets": bullets}
-````
+- **Parsing:** PDFs via `pdfminer`, DOCX via `python-docx`. We keep `text` and a simple `layout`.
+- **PII masking:** `mask_pii_if_enabled(text)` to reduce false positives and make **hashing stable** across runs.
+- **Normalization:** lowercase, whitespace collapse, Unicode cleanup, and section/bullet extraction used for reporting.
 
 ---
 
@@ -93,120 +88,166 @@ Semantic vector embeddings are numerical representations of data (like words, se
 
 ---
 
-## C. Persistence
 
-We write to `data/index/`:
+## C. Passage-level Chunking
 
-* `docs.jsonl` — `{id, filename, path, text, sections, bullets, layout}`
-* `sem.npy` + `sem_ids.json` — semantic vectors & ids
-* `lay.npy` + `lay_ids.json` — layout vectors & ids (if used)
-* `hash_index.json` — `normalized_hash(text) -> [doc_ids...]`
+Why chunk? Whole-document embeddings can miss partial plagiarism (e.g., one copied project section). Chunking raises recall.
 
-On API startup, `IndexStore.load()` rebuilds the in-memory stores/indices. If `hash_index.json` is missing, it’s rebuilt from `docs.jsonl`.
-
----
-
-## D. Query-time pipeline
-
-### Step 0 — Parse & normalize
-
-* Detect file type by **extension** (robust for `curl`).
-* `parse_file(raw, ct)` → `text, layout`.
-* Keep `raw_text` (unmasked) for a **secondary** hash check.
-* Mask PII, then `qdoc = normalize_and_split(text)`.
-
-### Step 1 — Exact-dup gate
-
-```python
-h_masked = normalized_hash(qdoc["text"])
-h_raw    = normalized_hash(" ".join(raw_text.lower().split()))
-exact_ids = store.text_hash_to_ids.get(h_masked, []) or store.text_hash_to_ids.get(h_raw, [])
-if exact_ids:
-    # return 100% + plagiarized_likely immediately
-```
-
-### Step 2 — Candidate generation
-
-* Take the union of:
-
-  * **Semantic** nearest neighbors (cosine)
-  * **Lexical** neighbors via LSH (MinHash)
-  * (Optional) **layout** neighbors
-* Deduplicate → cap at `k` (default 20).
-
-### Step 3 — Per-candidate scoring
-
-For each candidate:
-
-* `s_sem = cosine(emb(q), emb(doc))  ∈ [0,1]`
-* `s_lex = Jaccard estimate (MinHash) ∈ [0,1]`
-* `s_lay ∈ [0,1]` (or `0.0` if unused)
-* `total = w_sem*s_sem + w_lex*s_lex + w_lay*s_lay` (defaults: `0.60/0.40/0.0`)
-
-Sort by `total` (desc) → choose **top matches** (with filenames) for response and report.
-
-### Step 4 — Near-dup fallback (single-signal high)
-
-If **best** candidate is basically identical on one signal, classify as plagiarized even if fusion lags:
-
-* `best_sem ≥ 0.985` **or** `best_lex ≥ 0.95` → **100% plagiarized**.
-
-### Step 5 — Decision policy
-
-Combine fused thresholds with component overrides:
-
-* **plagiarized\_likely** if:
-
-  * near-dup hard gate (above), **or**
-  * `total ≥ 0.85`, **or**
-  * component override (e.g., `sem ≥ 0.90 & lex ≥ 0.25`, or `sem ≥ 0.80 & lex ≥ 0.60`)
-* **needs\_review** if:
-
-  * `total ≥ 0.30`, **or**
-  * `sem ≥ 0.70` **or** `lex ≥ 0.35`
-* otherwise **unique**
+- **Chunking strategy:** sliding windows over tokens/sentences (e.g., ~140 tokens, stride ~70) — see `chunk.py`.
+- **Indexing:** For each doc, we embed each chunk and store vectors + `(doc_id, chunk_id, offsets)`.
+- **Query:** The uploaded resume is chunked the same way. We retrieve top-k neighbors **per chunk** using semantic ANN.  
+  We then aggregate candidates across chunks by **doc_id** (vote/score sum).
 
 ---
 
-## E. Evidence report (HTML)
+## D. Cross-Encoder Re-Ranker (pairwise scoring)
+A cross-encoder is a type of model in natural language processing (NLP) that analyzes the relationship between two pieces of text by processing them together as a single unit.
+
+To sharpen precision, we run a **cross-encoder** on top of the ANN/LSH candidates — see `cross_encoder.py`.
+
+- **What it does:** For each candidate doc (or its strongest chunk pair), the CE receives `(query_text, candidate_text)` and outputs a relevance score.  
+- **Why it helps:** Cross-encoders **jointly** attend to both texts, catching paraphrases and nuanced overlaps that bi-encoders may blur.
+- **How we use it:** After initial scoring, we take the top N candidates (e.g., 20–50) and compute CE scores; we then **blend** CE into the fused score (weighted) or use it to re-order the top set.
+
+---
+
+## E. Candidate Generation (multi-signal)
+
+We take the **union** of:
+
+- Top-K **semantic** neighbors for the whole document
+- **LSH** neighbors from MinHash (lexical)
+- **Chunk**-level semantic neighbors (aggregated by doc)
+- (Optional) **layout** neighbors
+
+Deduplicate → cap to `k` (e.g., 20–50). This balances recall and speed.
+
+---
+
+## F. Scoring & Fusion
+
+For each candidate `doc`:
+
+1. **Semantic (document):** `s_sem_doc = cosine(emb_doc(q), emb_doc(doc))`
+2. **Semantic (chunk, max/avg):** `s_sem_chunk = max/mean over best chunk pairs`
+3. **Lexical:** `s_lex = MinHash-estimated Jaccard`
+4. **Layout (optional):** `s_lay ∈ [0,1]` or `0.0`
+5. **Cross-encoder:** `s_ce ∈ [0,1]` (after sigmoid/normalization)
+
+**Fused total** (example default):
+````
+
+total = 0.40*s\_sem\_doc
+\+ 0.20*s\_sem\_chunk
+\+ 0.30*s\_lex
+\+ 0.00*s\_lay
+\+ 0.10\*s\_ce
+
+````
+
+> Weights are configurable in `config`/env. If you’re not using layout, keep `w_lay=0.0`.  
+> If you want a stronger CE influence, increase `w_ce` (with care—CE is slower than bi-encoder).
+
+---
+
+## G. Near-Duplicate & Decision Policy
+
+**Near-dup hard gates** (short-circuit to 100% plagiarized):
+
+- `best_sem_doc ≥ 0.985` **or** `best_lex ≥ 0.95`
+
+**Component overrides** (to avoid “high semantic but low total” issues):
+
+- Examples:
+  - `sem_doc ≥ 0.90 & lex ≥ 0.25` → plagiarized
+  - `sem_doc ≥ 0.70` → at least needs_review
+
+**Fused thresholds** (after CE re-rank):
+
+- `total ≥ 0.85` → **plagiarized_likely**
+- `0.30 ≤ total < 0.85` → **needs_review**
+- `< 0.30` → **unique**
+
+---
+
+## H. Evidence Report (HTML)
 
 For `/screen_with_report` we render:
 
-* Header with Overall/Lex/Sem
-* **Exact overlaps** (or **soft keyword overlaps** if exact is sparse)
-* **Similar bullets** (cosine-matched pairs with inline highlights)
-* Filenames for context
-  Saved to `data/reports/<timestamp>.html` and linked from the API/UI.
+- Header with **Overall / Lex / Sem / CE** (as configured)
+- **Exact overlaps** (phrase highlighter) or **soft keyword** overlaps when exact is sparse
+- **Similar bullets** (cosine-matched pairs) with inline token highlights
+- Filenames for context
+
+Reports are saved to `data/reports/<timestamp>.html` and linked from the API/UI.
 
 ---
 
-## F. Performance & scaling
+## I. FAISS / Embedding Dimensions
 
-* Exact hash: O(1)
-* Candidate gen: sublinear via ANN + LSH (or brute force for small corpora)
-* Scoring: O(K) embeddings + MinHash comparisons
-* Index build: linear in docs (embedding & MinHash dominate)
+Embedding models output different vector sizes (e.g., MiniLM: 384, MPNet: 768). The vector index is created for that dimension.
 
-Tips:
-
-* For very large corpora, use FAISS/ScaNN for ANN, shard indexes, and parallelize indexing.
-* Consider char-5g MinHash to absorb punctuation/bullet changes.
+- Switching models with a different **dim** → **reindex** (`rm -rf ./data/index && cli index`)
+- Same dim → vectors can be reused
 
 ---
 
-## G. “Why is total lower than semantic?”
+## J. Complexity & Performance
 
-Fused score is a **weighted average**. If lexical/layout is \~0, it drags the total down even if semantic is high. Component overrides in the decision policy prevent “good semantic but low total” from being mislabeled as unique.
+- Exact hash: **O(1)**
+- Candidate gen: **sublinear** with ANN + LSH (or brute force for small corpora)
+- CE re-rank: **O(K)** forward passes (slower; keep K modest)
+- Index build: linear in documents and chunks (embedding + MinHash dominate)
+
+**Scaling tips**
+
+- Use ANN (FAISS/ScaNN) for both doc and chunk indices
+- Keep NUM_PERM consistent for MinHash & LSH
+- Tune chunk sizes/stride and CE weight for balanced quality vs. latency
 
 ---
 
-## H. (Future) stronger detection: passage-level + cross-encoder re-ranker
+## K. Why scores can differ with/without report
 
-* Chunk resumes (e.g., 140 tokens, stride 70).
-* Retrieve top-k per chunk (semantic + lexical).
-* Re-rank the top candidates per chunk with a **cross-encoder** (e.g., `cross-encoder/ms-marco-MiniLM-L-6-v2`).
-* Compute **coverage %** = (plagiarized char count / total) + **max span** + **source count**.
-* Decision by coverage (e.g., ≥ 40% → plagiarized\_likely; 15–40% → needs\_review).
-* Render a heatmap in the report.
+Scores should match now that `/screen` and `/screen_with_report` share the same candidate & scoring path (including chunking + CE). If you ever see drift, reindex and ensure env variables match.
 
-This mirrors what many academic tools do in spirit and reduces false alarms from generic sections.
+---
+
+## L. Pseudocode (query)
+
+```python
+text, layout = parse(upload)
+raw_text = text
+text = mask_pii_if_enabled(text)
+qdoc = normalize_and_split(text)
+
+# 1) exact dup
+if hash(qdoc["text"]) in hash_index or hash(raw_text) in hash_index:
+    return 100%, plagiarized_likely
+
+# 2) candidates (doc ANN, LSH, chunk ANN) -> union
+C = generate_candidates(qdoc)
+
+# 3) score
+v_q_doc = enc_doc(qdoc["text"])
+scores = []
+for cid in C:
+    odoc = store.get(cid)
+    s_lex  = jaccard_minhash(qdoc["text"], odoc["text"])
+    s_semD = cosine(v_q_doc, enc_doc(odoc["text"]))
+    s_semC = max_chunk_cosine(qdoc_chunks, odoc_chunks)
+    s_ce   = cross_encode(q_best_text, odoc_best_text)  # pair with best chunk or doc
+    total  = fuse(s_semD, s_semC, s_lex, s_ce, s_lay=0.0)
+    scores.append((cid, total, s_lex, s_semD, s_semC, s_ce))
+
+best = max(scores, key=lambda x: x[1])
+
+# 4) near-dup and decision policy
+if best.s_semD >= 0.985 or best.s_lex >= 0.95:
+    return 100%, plagiarized_likely
+decision = decide(best.total, best.s_lex, best.s_semD, best.s_semC, best.s_ce)
+
+# 5) (optional) evidence
+report = build_html_report(qdoc, top_doc, overlaps, similar_bullets, scores)
+return result
+````

@@ -35,13 +35,14 @@ Runs locally (Python **3.12**) or in Docker.
 │  ├─ index/         # generated index files (gitignored)
 │  └─ reports/       # generated HTML evidence reports (gitignored)
 ├─ src/resumescreener/
-│  ├─ app.py         # FastAPI app + endpoints + UI static mounts
+│  ├─ app.py         # FastAPI app + endpoints + UI/static mounts
 │  ├─ cli.py         # CLI: python -m resumescreener.cli index ./data/corpus
-│  ├─ index/         # MinHash/LSH, vector stores, persistence
+│  ├─ index/         # MinHash/LSH, FAISS-like stores, persistence
 │  ├─ parsing/       # extract, normalize_and_split, normalized_hash
-│  ├─ models/        # embedding model loader
+│  ├─ models/        # embedding & cross-encoder loaders
+│  ├─ utils/         # pii masking, chunking, io helpers
 │  ├─ evidence.py    # overlap & bullet pairing, HTML report builder
-│  └─ scorer.py      # score_resume & utilities
+│  └─ scorer.py      # fused scoring, reranker, thresholds
 ├─ ui/
 │  ├─ index.html     # drag & drop UI (Screen / Add to Corpus)
 │  ├─ app.css
@@ -93,6 +94,11 @@ export RESUME_SCREENER_NEAR_LEX=0.95
 
 # 3) Build the index
 export PYTHONPATH=src
+```
+
+Index your corpus:
+
+```bash
 python -m resumescreener.cli index ./data/corpus
 
 # 4) Run the API (serves UI at /)
@@ -134,6 +140,11 @@ python -m resumescreener.cli index .\data\corpus
 # 4) Run API
 uvicorn resumescreener.app:app --host 0.0.0.0 --port 8000 --reload
 ```
+
+Open:
+
+* UI: **[http://localhost:8000/](http://localhost:8000/)**
+* API docs: **[http://localhost:8000/docs](http://localhost:8000/docs)**
 
 ---
 
@@ -182,7 +193,9 @@ Open:
 
 Just set the env var, then **reindex if the embedding dimension changes**.
 
-### Local
+You can switch models with **one env var**.
+
+**Local (recommended flow):**
 
 ```bash
 # switch model
@@ -204,11 +217,13 @@ uvicorn resumescreener.app:app --reload
 * Put this in `docker-compose.yml` or `docker-compose.dev.yml`:
 
 ```yaml
+# docker-compose.yml
 environment:
   RESUME_SCREENER_EMBEDDER_MODEL: "sentence-transformers/all-mpnet-base-v2"
   RESUME_SCREENER_PII_MASKING: "1"
 ```
 
+Then:
 Then:
 
 ```bash
@@ -216,7 +231,7 @@ docker compose up --build -d
 docker exec -it resume-screener python -m resumescreener.cli index ./data/corpus
 ```
 
-### Optional `.env`
+**Optional `.env`:**
 
 ```
 RESUME_SCREENER_EMBEDDER_MODEL=sentence-transformers/all-mpnet-base-v2
@@ -230,7 +245,7 @@ RESUME_SCREENER_NEAR_SEM=0.985
 RESUME_SCREENER_NEAR_LEX=0.95
 ```
 
-And in compose:
+Then in compose:
 
 ```yaml
 env_file:

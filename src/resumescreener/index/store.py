@@ -44,7 +44,7 @@ class IndexStore:
         self.lex = MinhashStore(threshold=0.30)
 
         # Semantic vectors
-        dim = SETTINGS.faiss_dim or embedder.dim  # auto-detect from embedder if not set
+        dim = (SETTINGS.faiss_dim or embedder.dim)  # auto-detect from embedder if not set
         self.sem = VectorStore(dim=dim)
 
         # Layout vectors (fixed small feature set; update dim if your layout_features changes)

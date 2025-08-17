@@ -18,7 +18,9 @@ from .config import SETTINGS
 
 app = FastAPI(title="Resume Screener API", version="0.1.0")
 ensure_data_dirs()
-embedder = Embedder(SETTINGS.embedder_model)
+embedder = Embedder(SETTINGS.embedder.model_name)
+# or, thanks to the shim:
+# embedder = Embedder(SETTINGS.embedder_model)
 store = IndexStore.load(embedder=embedder)
 
 # Make saved reports browseable
@@ -102,18 +104,21 @@ async def screen_resume(file: UploadFile = File(...)):
         best_sem   = best["semantic"] / 100.0
 
         # near-duplicate fallback: force 100% & plagiarized_likely
-        if best_sem >= 0.98 or best_lex >= 0.95:
-            return JSONResponse({
-                "overall_similarity": 100.0,
-                "decision": "plagiarized_likely",
-                "top_matches": [{
-                    "doc_id": best["doc_id"],
-                    "filename": best.get("filename", ""),
-                    "overall": 100.0,
-                    "lexical": round(best_lex*100, 2),
-                    "semantic": round(best_sem*100, 2),
-                }]
-            })
+        THRESH = SETTINGS.thresholds
+        if best_sem >= THRESH.near_dup_sem or best_lex >= THRESH.near_dup_lex:
+            return {
+            "overall_similarity": 100.0,
+            "decision": "plagiarized_likely",
+            "top_match_id": best_cid,
+            "top_match_filename": best_doc.get("filename",""),
+            "top_matches": [{
+                "doc_id": best_cid,
+                "filename": best_doc.get("filename",""),
+                "overall": 100.0,
+                "lexical": round(best_lex*100, 2),
+                "semantic": round(best_sem*100, 2),
+            }]
+        }
 
         result["decision"] = decide_label(best_total, best_lex, best_sem)
     else:
